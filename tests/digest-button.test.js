@@ -523,6 +523,59 @@ test("YouTube waits for the transcript button to render after expanding the desc
   assert.equal(expanded, false);
 });
 
+test("YouTube opens the description sidebar and detects its localized transcript button", async () => {
+  const { context, flushTimers } = createHarness();
+  let selected = "videos";
+  let transcriptOpen = false;
+  let now = 0;
+  context.Date = { now: () => now };
+  const tabs = ["videos", "description"].map((name) => ({
+    textContent: name === "description" ? "说明" : "更多视频",
+    ariaLabel: name === "description" ? "说明，键盘快捷键 (Shift + 2)" : "更多视频",
+    isConnected: true,
+    getClientRects: () => [{}],
+    getAttribute: (attribute) => attribute === "aria-selected" ? String(selected === name) : null,
+    closest: () => ({ querySelector: () => tabs.find((tab) => tab.getAttribute("aria-selected") === "true") }),
+    click: () => { selected = name; transcriptOpen = false; },
+  }));
+  const button = {
+    textContent: "内容转文字",
+    getAttribute: () => null,
+    getClientRects: () => selected === "description" ? [{}] : [],
+    click() {
+      assert.equal(selected, "description");
+      transcriptOpen = true;
+      selected = "transcript";
+    },
+  };
+  const panel = { querySelector: () => ({ click: () => { transcriptOpen = false; } }) };
+  const row = {
+    closest: () => panel,
+    getClientRects: () => [{}],
+    querySelector: (selector) => ({ textContent: selector.includes("Timestamp") ? "0:02" : "Caption" }),
+  };
+  context.document.querySelector = () => null;
+  context.document.querySelectorAll = (selector) => {
+    if (selector === '[role="tab"]') return tabs;
+    if (selector === "button, [role='button']") return [button];
+    if (selector.includes("transcript-segment-view-model")) return transcriptOpen ? [row] : [];
+    return [];
+  };
+
+  const result = context.YTD_PLAYER.readNativeTranscript(context.YTD_PLAYER.currentSource(), 10);
+  assert.equal(selected, "description");
+  for (let tick = 0; tick < 5; tick += 1) {
+    now += 200;
+    flushTimers();
+    await Promise.resolve();
+  }
+  const { entries } = await result;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].text, "Caption");
+  assert.equal(transcriptOpen, false);
+  assert.equal(selected, "videos");
+});
+
 test("YouTube mobile reads available media captions without invoking desktop controls", async () => {
   const { context } = createHarness("https://m.youtube.com/watch?v=demo123");
   const track = {
